@@ -664,3 +664,43 @@ MF source location confirmed:
 - Docs: `doc/mf`
 
 The conclusions given above are based on `src/mf` and `src/dbf`.
+
+
+Short answer: **sysrepo’s change iterator can return delete changes for descendants, not only one root delete**. In MF, those `SR_OP_DELETED` changes are consumed one-by-one and mapped directly to `DBOpDelete`; I did **not** find MF code that recursively expands one subtree-root delete into per-child `DbOpDelete`s.
+
+Evidence:
+
+- Sysrepo test deletes `/example-module:container` and expects **5** `SR_OP_DELETED` changes: list keys, leaf, list entry, then container root:
+  - `cl_notifications_test.c`
+  - `cl_notifications_test.c`
+  - `cl_notifications_test.c`
+  - `cl_notifications_test.c`
+  - `cl_notifications_test.c`
+
+- Same behavior for wildcard/parent delete: count **5**, all `SR_OP_DELETED`, with descendant xpaths plus root:
+  - `cl_notifications_test.c`
+  - `cl_notifications_test.c`
+  - `cl_notifications_test.c`
+
+- MF’s sysrepo callback simply iterates `sr_get_change_next`, picks `old_val` for deletes, converts op, and appends that single returned value:
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+
+- `SR_OP_DELETED` maps directly to `DBOpDelete`:
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+
+- `AppendSysrepoValToOpPayloads()` groups each returned xpath into an MO payload; it has special handling for leaf-list deletes, but no subtree-recursive expansion:
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+
+- After mapping, MF converts mapped payloads to MO list one-for-one; no descendant delete expansion there either:
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+  - `sysrepo_wrapper.cpp`
+
+Caveat: **what you get depends on what sysrepo considers changed items for that delete**. The bundled sysrepo tests show subtree deletes are already expanded by sysrepo into multiple `SR_OP_DELETED` items for existing descendant nodes. MF appears to consume that expanded changeset; it does not add a separate recursive per-MO expansion layer.
